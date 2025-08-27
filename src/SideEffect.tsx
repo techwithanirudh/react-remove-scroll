@@ -25,8 +25,62 @@ const generateStyle = (id: number) => `
 let idCounter = 0;
 let lockStack: any[] = [];
 
+// Manage a stack for a "scrollbar-gutter" based lock, to avoid layout shift
+let gutterLockCounter = 0;
+let prevHtmlScrollbarGutter: string | null = null;
+let prevBodyOverflow: string | null = null;
+
+function supportsScrollbarGutterStable(): boolean {
+  // Guard against SSR and older browsers
+  // eslint-disable-next-line @typescript-eslint/ban-ts-comment
+  // @ts-ignore
+  return typeof CSS !== 'undefined' && !!CSS.supports && CSS.supports('scrollbar-gutter: stable');
+}
+
+function acquireGutterLock() {
+  if (!supportsScrollbarGutterStable()) {
+    return;
+  }
+
+  gutterLockCounter += 1;
+
+  if (gutterLockCounter === 1) {
+    // store previous once
+    prevHtmlScrollbarGutter = (document.documentElement.style as any).scrollbarGutter || '';
+    prevBodyOverflow = document.body.style.overflow || '';
+
+    // Apply stable gutter on the root and hide body overflow without compensating margins
+    (document.documentElement.style as any).scrollbarGutter = 'stable';
+    document.body.style.overflow = 'hidden';
+  }
+}
+
+function releaseGutterLock() {
+  if (!supportsScrollbarGutterStable()) {
+    return;
+  }
+
+  gutterLockCounter = Math.max(0, gutterLockCounter - 1);
+
+  if (gutterLockCounter === 0) {
+    // restore previous values
+    if (prevHtmlScrollbarGutter !== null) {
+      (document.documentElement.style as any).scrollbarGutter = prevHtmlScrollbarGutter;
+    }
+
+    if (prevBodyOverflow !== null) {
+      document.body.style.overflow = prevBodyOverflow;
+    }
+
+    prevHtmlScrollbarGutter = null;
+    prevBodyOverflow = null;
+  }
+}
+
 export function RemoveScrollSideCar(props: IRemoveScrollEffectProps) {
-  const shouldPreventQueue = React.useRef<Array<{ name: string; delta: number[]; target: any; should: boolean; shadowParent?: HTMLElement | null }>>([]);
+  const shouldPreventQueue = React.useRef<
+    Array<{ name: string; delta: number[]; target: any; should: boolean; shadowParent?: HTMLElement | null }>
+  >([]);
   const touchStartRef = React.useRef([0, 0]);
   const activeAxis = React.useRef<Axis | undefined>();
   const [id] = React.useState(idCounter++);
@@ -52,6 +106,19 @@ export function RemoveScrollSideCar(props: IRemoveScrollEffectProps) {
 
     return;
   }, [props.inert, props.lockRef.current, props.shards]);
+
+  // Apply scrollbar-gutter based scroll lock if supported and removal is requested
+  React.useEffect(() => {
+    if (props.removeScrollBar && supportsScrollbarGutterStable()) {
+      acquireGutterLock();
+
+      return () => {
+        releaseGutterLock();
+      };
+    }
+
+    return;
+  }, [props.removeScrollBar]);
 
   const shouldCancelEvent = React.useCallback((event: WheelEvent | TouchEvent, parent: HTMLElement) => {
     if (('touches' in event && event.touches.length === 2) || (event.type === 'wheel' && event.ctrlKey)) {
@@ -114,7 +181,10 @@ export function RemoveScrollSideCar(props: IRemoveScrollEffectProps) {
 
     const delta = 'deltaY' in event ? getDeltaXY(event) : getTouchXY(event);
     const sourceEvent = shouldPreventQueue.current.filter(
-      (e) => e.name === event.type && (e.target === event.target || event.target === e.shadowParent) && deltaCompare(e.delta, delta)
+      (e) =>
+        e.name === event.type &&
+        (e.target === event.target || event.target === e.shadowParent) &&
+        deltaCompare(e.delta, delta)
     )[0];
 
     // self event, and should be canceled
@@ -193,19 +263,24 @@ export function RemoveScrollSideCar(props: IRemoveScrollEffectProps) {
   return (
     <React.Fragment>
       {inert ? <Style styles={generateStyle(id)} /> : null}
-      {removeScrollBar ? <RemoveScrollBar noRelative={props.noRelative} gapMode={props.gapMode} /> : null}
+      {removeScrollBar && !supportsScrollbarGutterStable() ? (
+        <RemoveScrollBar noRelative={props.noRelative} gapMode={props.gapMode} />
+      ) : null}
     </React.Fragment>
   );
 }
 
 function getOutermostShadowParent(node: Node | null): HTMLElement | null {
   let shadowParent: HTMLElement | null = null;
+
   while (node !== null) {
     if (node instanceof ShadowRoot) {
       shadowParent = node.host as HTMLElement;
       node = node.host;
     }
+
     node = node.parentNode;
   }
-  return shadowParent
+
+  return shadowParent;
 }
