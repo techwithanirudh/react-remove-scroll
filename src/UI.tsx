@@ -90,6 +90,8 @@ RemoveScroll.defaultProps = {
   enabled: true,
   removeScrollBar: true,
   inert: false,
+  // Prefer padding-based compensation to avoid shifting fixed elements
+  gapMode: 'padding',
 };
 
 RemoveScroll.classNames = {

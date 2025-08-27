@@ -85,7 +85,7 @@ export interface IRemoveScrollSelfProps {
 
   /**
    * controls the way "gap" is filled
-   * @default "margin"
+   * @default "padding"
    */
   gapMode?: GapMode;
 }
